@@ -1,310 +1,182 @@
 #!/usr/bin/env bash
+# Sync dotfiles with a bare git repository whose work tree is $HOME.
+# What to sync is listed in ~/.config/dotfiles.conf (open it with: dotfiles edit).
+# Last write wins: push overwrites the remote, pull overwrites the local files the remote changed (both ask first).
 
-set -uo pipefail
+set -euo pipefail
 
-# ----- PARAMS -----------------------------------------------------------------
-
-DIR_GIT="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles"
-FILE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles.conf"
-DIR_COMPLETIONS="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/completions"
-GRAY="\033[90m"
-YELLOW="\033[33m"
-RED="\033[31m"
-NC="\033[0m"
+REPO="$HOME/.local/share/dotfiles"
+CONF="$HOME/.config/dotfiles.conf"
+BRANCH="master"
 
 # ----- HELPERS ----------------------------------------------------------------
 
-function echo_info() { echo -e "$1"; }
-function echo_debug() { echo -e "$GRAY$1$NC"; }
-function echo_warning() { echo -e "$YELLOW$1$NC" >&2; }
-function echo_error() { echo -e "$RED$1$NC" >&2; }
-function exit_error() {
-	echo_error "$1"
-	if [[ -n "${2+x}" ]]; then echo_debug "$2" >&2; fi # ${2+x}: "x" if $2 is set (even empty), "" if unset; prevents crash with set -u
-	exit 1
-}
+# Print each argument on its own line
+info() { printf '%s\n' "$@"; }
+warn() { printf '%s\n' "$@" >&2; }
+die() { printf '%s\n' "$@" >&2; exit 1; }
 
-# ----- REQUIREMENTS -----------------------------------------------------------
-
-if ! command -v git &>/dev/null; then exit_error "Please install git."; fi
-
-# ----- HELPERS ----------------------------------------------------------------
-
-# Using a bare git repository to manage files in $HOME
-function git_cmd() { git --git-dir="$DIR_GIT" --work-tree="$HOME" "$@"; }
-
-function is_in_array() {
-	local thing="$1"
+# Ask a yes/no question, yes by default. "d" runs the git diff given after the question, then asks again.
+confirm() {
+	local question="$1" answer
 	shift
-	for item in "$@"; do
-		[[ "$item" == "$thing" ]] && return 0
+	while read -rp "$question [Y/n/d=diff] " answer; do
+		case $answer in
+		"" | y | Y) return 0 ;;
+		d | D) g diff "$@" ;;
+		*) return 1 ;;
+		esac
 	done
 	return 1
 }
 
-function remove_from_array() {
-	local thing="$1"
-	local -n _arr="$2" # alias (pointer) to the array
-	local result=()
-	for item in "${_arr[@]}"; do
-		[[ "$item" != "$thing" ]] && result+=("$item")
-	done
-	_arr=("${result[@]}") # this sets the original array passed as argument
+# Run git on the dotfiles repository, from $HOME so paths are relative to it
+g() { git -C "$HOME" --git-dir="$REPO" --work-tree="$HOME" "$@"; }
+
+# Git's id for an empty folder, to compare with when there is no commit yet
+empty_tree() { git hash-object -t tree /dev/null; }
+
+need_repo() { [[ -d $REPO ]] || die "No repository set up yet: run 'dotfiles init' first."; }
+
+# Download the remote's files into FETCH_HEAD. Returns 1 if the remote has none yet.
+fetch() {
+	# Exit status: 2 = empty, other non-zero = unreachable (git prints why)
+	g ls-remote --exit-code origin "$BRANCH" >/dev/null || { (($? == 2)) && return 1; exit 1; }
+	g fetch -q origin "$BRANCH" || exit 1 # explicit: callers use "if fetch", which disables set -e
 }
 
-# ----- FILES TO SYNC MANAGEMENT -----------------------------------------------
+# ----- COMMANDS ---------------------------------------------------------------
 
-function load_files_to_sync() {
-	FILES_TO_SYNC=()
-
-	[ ! -f "$FILE_CONFIG" ] && return
-
-	while IFS= read -r line; do
-		[[ -z "$line" ]] && continue
-		FILES_TO_SYNC+=("${line/#\$HOME/$HOME}") # expand $HOME
-	done <"$FILE_CONFIG"
-}
-
-function save_files_to_sync() {
-	mkdir -p "$(dirname "$FILE_CONFIG")"
-	printf '%s\n' "${FILES_TO_SYNC[@]/#$HOME/\$HOME}" >"$FILE_CONFIG" # escape $HOME
-}
-
-function add_file_to_sync() {
-	local file="$(realpath -m "$1")"
-	load_files_to_sync
-	is_in_array "$file" "${FILES_TO_SYNC[@]}" && return
-	FILES_TO_SYNC+=("$file")
-	save_files_to_sync
-}
-
-function remove_file_to_sync() {
-	local file="$(realpath -m "$1")"
-	load_files_to_sync
-	remove_from_array "$file" FILES_TO_SYNC
-	save_files_to_sync
-}
-
-# ----- MAIN COMMANDS ----------------------------------------------------------
-
-function init() {
-	[ -d "$DIR_GIT" ] && exit_error "Dotfiles repository already exists at $DIR_GIT."
-
-	# Ask for git repo name
-	read -rp "Enter the git repository URL for your dotfiles (e.g. git@github.com:<user>/<repo>.git): " REPO_URL
-	[[ -z "$REPO_URL" ]] && exit_error "Please provide a repository URL."
-
-	local ls_remote_err ls_remote_rc
-	ls_remote_err=$(git ls-remote "$REPO_URL" 2>&1 >/dev/null); ls_remote_rc=$?
-	[ $ls_remote_rc -ne 0 ] && ! grep -q "Repository not found" <<<"$ls_remote_err" \
-		&& exit_error "Failed to access $REPO_URL:" "$ls_remote_err"
-
-	mkdir -p "$DIR_GIT"
-	git init --bare "$DIR_GIT" || exit_error "Failed to init repository."
-	git_cmd remote add origin "$REPO_URL" || exit_error "Failed to add remote."
-
-	# don't show untracked files since home is cluttered
-	echo_debug "Configuring git..."
-	git_cmd config --local status.showUntrackedFiles no
-
-	[ $ls_remote_rc -eq 0 ] && echo_info "Remote repository found. Run 'pull' to fetch your dotfiles."
-}
-
-function add() {
-	[ ! -d "$DIR_GIT" ] && init
-
-	echo_debug "Adding files..."
-	for file in "$@"; do
-		file="$(realpath -m "$file")"
-		if [ ! -e "$file" ]; then
-			echo_warning "File not found: $file"
-			continue
-		fi
-		git_cmd add -v "$file"
-		add_file_to_sync "$file"
-	done
-}
-
-function rm() {
-	[ ! -d "$DIR_GIT" ] && init
-
-	echo_debug "Removing files..."
-	for file in "$@"; do
-		file="$(realpath -m "$file")"
-		load_files_to_sync
-		if git_cmd ls-files --error-unmatch "$file" &>/dev/null; then
-			git_cmd rm --cached -r "$file"
-		elif ! is_in_array "$file" "${FILES_TO_SYNC[@]}"; then
-			echo_warning "File not tracked: $file"
-			continue
-		fi
-		remove_file_to_sync "$file"
-	done
-}
-
-function pull() {
-	[ ! -d "$DIR_GIT" ] && init
-
-	echo_debug "Fetching changes from remote..."
-	git_cmd fetch origin +master:refs/remotes/origin/master
-
-	if ! git_cmd rev-parse --verify origin/master &>/dev/null; then
-		echo_debug "No remote branch yet"
-		return
+# Set up the repository, or change its URL when it's already set up
+cmd_init() {
+	local url
+	if [[ -d $REPO ]]; then
+		info "Syncing with $(g remote get-url origin)."
+	else
+		info "Create an empty repository first if you don't have one."
 	fi
+	read -rp "Repository URL (e.g. git@github.com:you/dotfiles.git): " url || true
+	[[ -n $url ]] || die "No URL given, nothing was changed."
 
-	echo_debug "Displaying incoming changes..."
-	# first pull after init has no local commit yet, so diff against an empty tree
-	local base="HEAD"
-	git_cmd rev-parse --verify -q HEAD &>/dev/null || base="$(git_cmd hash-object -t tree /dev/null)"
-	git_cmd diff "$base" origin/master
-	read -rp "Do you want to apply these changes? [Y/n]: " confirm_pull
-	confirm_pull=${confirm_pull:-Y}
-	if [[ "$confirm_pull" != [yY] ]]; then
-		echo_info "Pull cancelled."
-		return
-	fi
+	# Exit status: 0 = has commits, 2 = empty, other = unreachable (git prints why)
+	git ls-remote --exit-code "$url" >/dev/null || (($? == 2)) || exit 1
 
-	echo_debug "Pulling changes from remote..."
-	git_cmd reset --hard origin/master
+	[[ -d $REPO ]] || git init -q --bare -b "$BRANCH" "$REPO"
+	g config remote.origin.url "$url"
+	info "Now syncing with $url."
 }
 
-function push() {
-	[ ! -d "$DIR_GIT" ] && init
+cmd_edit() {
+	if [[ ! -f $CONF ]]; then
+		mkdir -p "$(dirname "$CONF")"
+		cat >"$CONF" <<'EOF'
+# Paths to sync, relative to ~, one per line. Prefix with ! to exclude.
+# Example:
+#   .zshrc
+#   .config/niri/
+#   !.config/niri/noctalia.kdl
 
-	# 1. add
-	echo_debug "Staging changes..."
-	git_cmd add -uv # stage modified/deleted tracked files
-	load_files_to_sync
-	for file in "${FILES_TO_SYNC[@]}"; do
-		git_cmd add -v "$file" # stage new files and directories that are in FILES_TO_SYNC
-	done
-	[ -f "$FILE_CONFIG" ] && git_cmd add "$FILE_CONFIG" # stage dotfiles config
-
-	# 2. display diff and ask confirm
-	echo_debug "Displaying staged changes..."
-	git_cmd diff --cached
-	read -rp "Do you want to commit and push these changes? [Y/n]: " confirm_push
-	confirm_push=${confirm_push:-Y}
-	if [[ "$confirm_push" != [yY] ]]; then
-		echo_info "Push cancelled."
-		return
-	fi
-
-	# 3. commit
-	echo_debug "Committing changes..."
-	git_cmd commit -m "dotfiles auto commit"
-
-	# 4. create remote repo if it doesn't exist
-	if ! git_cmd ls-remote origin &>/dev/null; then
-		# Extract repo name from origin URL
-		local origin_url="$(git_cmd config --get remote.origin.url)"
-		local repo_name="$(basename "$origin_url" .git)"
-		if command -v gh &>/dev/null; then
-			# Ask if user wants to create a private repo
-			read -rp "Remote repository not found. Do you want to create a private repository on GitHub? [Y/n]: " create_repo
-			create_repo=${create_repo:-Y}
-			[[ "$create_repo" != [yY] ]] && exit_error "Please create it manually (expected repo name: $repo_name)."
-			# create repo using GitHub CLI
-			local gh_err
-			gh_err=$(gh repo create "$repo_name" --private 2>&1) || exit_error "Failed to create GitHub repository." "$gh_err"
-			echo_info "Repository created successfully."
-		else
-			exit_error "Push failed. Remote repository may not exist. Please create it manually (expected repo name: $repo_name) or install GitHub CLI (gh) to create it automatically."
-		fi
-	fi
-
-	# 5. push
-	echo_debug "Pushing changes to remote..."
-	local push_err
-	push_err=$(git_cmd push --force -u origin master 2>&1) || exit_error "Failed to push to remote repository." "$push_err"
-}
-
-function completions() {
-	mkdir -p "$DIR_COMPLETIONS"
-	cat >"$DIR_COMPLETIONS/_dotfiles" <<'EOF'
-#compdef dotfiles
-
-_dotfiles() {
-  local -a commands=(
-    'help:Display this help message'
-    'add:Add FILE(s) to be tracked'
-    'rm:Remove FILE(s) from being tracked'
-    'push:Push changes'
-    'pull:Pull changes'
-    'git:Run a git command on the dotfiles repository'
-    'completions:Install zsh completions'
-  )
-
-  if (( CURRENT == 2 )); then
-    _describe 'command' commands
-  elif (( CURRENT > 2 )); then
-    case $words[2] in
-      add) _files -F words ;;
-      rm) compadd -F words -- ${(f)"$(dotfiles git ls-files 2>/dev/null)"} ;;
-      git) local -x GIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles" GIT_WORK_TREE="$HOME"; words=(git ${words[3,-1]}); (( CURRENT-- )); _normal ;;
-    esac
-  fi
-}
-
-_dotfiles "$@"
+# Keep this line, or this list won't reach your other machines
+.config/dotfiles.conf
 EOF
-	echo_info "Completions installed. Restart your shell or run: exec zsh"
+	fi
+	"${VISUAL:-${EDITOR:-nano}}" "$CONF"
 }
 
-function usage() {
-	echo "Usage: $(basename "$0") COMMAND [ARGS]"
-	echo
-	echo "Commands:"
-	echo "  help                Display this help message"
-	echo "  add FILE...         Add FILE(s) to be tracked"
-	echo "  rm FILE...          Remove FILE(s) from being tracked"
-	echo "  push                Push changes"
-	echo "  pull                Pull changes"
-	echo "  git GIT_COMMAND...  Run a git command on the dotfiles repository"
-	echo "  completions         Install zsh completions"
-}
+cmd_push() {
+	need_repo
 
-# ----- ENTRY POINT ------------------------------------------------------------
+	# The conf as git pathspecs: comments and blank lines dropped, "!path" turned into the exclusion ":!path"
+	local specs=""
+	[[ ! -f $CONF ]] || specs="$(sed -E '/^\s*(#|$)/d; s/^!/:!/' "$CONF")"
+	# Excludes alone would mean "all of ~": require at least one path
+	grep -qv -e '^:!' -e '^$' <<<"$specs" || die "No paths to sync yet: run 'dotfiles edit' to list them."
 
-function main() {
-	if [ $# -eq 0 ]; then
-		usage
-		exit 0
+	# Track exactly the listed paths, so paths removed from the conf stop being tracked.
+	# A path that doesn't exist makes git add fail, so nothing is pushed.
+	g read-tree --empty
+	g add --pathspec-from-file=- <<<"$specs"
+
+	# Compare with the remote's files (none if it's empty)
+	local remote parent=()
+	if fetch; then remote=FETCH_HEAD parent=(-p FETCH_HEAD); else remote="$(empty_tree)"; fi
+	if g diff --cached --quiet "$remote"; then
+		info "Already up to date."
+		return
 	fi
 
-	case "$1" in
-	help)
-		usage
-		exit 0
-		;;
-	add)
-		shift
-		add "$@"
-		;;
-	rm)
-		shift
-		rm "$@"
-		;;
-	pull)
-		pull
-		;;
-	push)
-		push
-		;;
-	git)
-		shift
-		git_cmd "$@"
-		;;
-	completions)
-		completions
-		;;
-	*)
-		echo_error "Unknown command: $1"
-		usage
-		exit 1
-		;;
-	esac
+	# The remote has commits we don't have: another machine pushed and we didn't pull
+	if [[ $remote == FETCH_HEAD ]] && ! g merge-base --is-ancestor FETCH_HEAD HEAD 2>/dev/null; then
+		warn "Warning: the remote has changes you haven't pulled, pushing will overwrite them."
+	fi
+	info "Changes to the remote:"
+	g diff --cached --compact-summary "$remote"
+	if ! confirm "Push these changes?" --cached "$remote"; then
+		info "Cancelled, nothing was pushed."
+		return
+	fi
+
+	# Commit on top of the remote's history, so the push never needs --force
+	local commit
+	commit="$(g commit-tree "$(g write-tree)" "${parent[@]}" -m "Update dotfiles from $HOSTNAME")"
+	g push -q origin "$commit:refs/heads/$BRANCH"
+	g update-ref HEAD "$commit" # remember what was pushed
+	info "Pushed."
 }
 
-main "$@"
+cmd_pull() {
+	need_repo
+	if ! fetch; then
+		info "The remote has no dotfiles yet, nothing to pull."
+		return
+	fi
+
+	# Only the files the remote changed since this machine's last push or pull (all of them
+	# on a new machine): local changes to other files are left alone for the next push
+	local since files=()
+	since="$(g rev-parse -q --verify HEAD || empty_tree)"
+	mapfile -d '' -t files < <(g diff -z --name-only --diff-filter=d "$since" FETCH_HEAD)
+
+	g read-tree FETCH_HEAD # put the remote's files in the index, to compare them with the local ones
+	if ((${#files[@]})) && ! g diff --quiet -- "${files[@]}"; then
+		info "Changes to your local files:"
+		g diff -R --compact-summary -- "${files[@]}" # -R: from local to remote
+		if ! confirm "Overwrite your local files with these changes?" -R --src-prefix=remote/ --dst-prefix=local/ -- "${files[@]}"; then
+			info "Cancelled, no file was changed."
+			return
+		fi
+		g checkout-index -fu -- "${files[@]}" # write the remote's files: never deletes any
+		info "Pulled."
+	else
+		info "Already up to date."
+	fi
+	g reset -q --soft FETCH_HEAD # remember what was pulled
+}
+
+cmd_help() {
+	cat <<EOF
+Sync your dotfiles with a git repository.
+
+Usage: dotfiles COMMAND
+
+Commands:
+  init   Set up the repository once per machine, or change its URL
+  edit   Edit the list of paths to sync (~/.config/dotfiles.conf)
+  push   Commit and push the listed paths
+  pull   Apply the remote files locally
+  help   Show this help
+EOF
+}
+
+# ----- MAIN -------------------------------------------------------------------
+
+command -v git >/dev/null || die "git is required, please install it."
+
+case ${1:-help} in
+init) cmd_init ;;
+edit) cmd_edit ;;
+push) cmd_push ;;
+pull) cmd_pull ;;
+help | -h | --help) cmd_help ;;
+*) cmd_help >&2 && exit 1 ;;
+esac
