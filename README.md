@@ -1,76 +1,61 @@
-# dotfiles.sh
+# dotfiles
 
-A small, dependency-free script to manage your dotfiles with a **bare git
-repository** in `$HOME` — no symlinks, no extra tooling. Files are tracked
-where they already live.
+Sync your dotfiles across machines with one bash script and a git repository.
+No symlinks, no framework: your files stay where they are.
 
-## How it works
+```console
+$ dotfiles push
+Changes to the remote:
+ .config/niri/config.kdl | 2 +-
+ .zshrc                  | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+Push these changes? [Y/n/d=diff] y
+Pushed.
+```
 
-`dotfiles.sh` drives a bare repository at
-`${XDG_DATA_HOME:-~/.local/share}/dotfiles` with the work tree set to `$HOME`.
-The list of files you track is kept in
-`${XDG_CONFIG_HOME:-~/.config}/dotfiles.conf`, with `$HOME` stored as a
-placeholder so the config is portable across machines.
-
-Sync model is **last-write-wins**, which keeps the workflow simple:
-
-- `push` stages your tracked files, shows the diff, asks for confirmation, then
-  commits and force-pushes.
-- `pull` fetches the remote, shows the incoming diff, asks for confirmation,
-  then hard-resets your local files to match.
+- **One file to edit**: list the paths to sync in a plain text file.
+- **Nothing happens behind your back**: push and pull show what changes and ask first.
+- **Safe by default**: pull never deletes a file, and only touches the files the remote changed.
+- **Just bash and git**: one file to download, nothing else to install.
 
 ## Install
 
 ```sh
-git clone https://github.com/JulienGmd/scripts-dotfiles.git
-# put the script on your PATH as `dotfiles`
-ln -s "$PWD/scripts-dotfiles/dotfiles.sh" ~/.local/bin/dotfiles
+curl -fsSL --create-dirs https://raw.githubusercontent.com/JulienGmd/scripts-dotfiles/master/dotfiles.sh -o ~/.local/bin/dotfiles
+chmod +x ~/.local/bin/dotfiles
 ```
-
-Requires `git` (and `gh` only if you want a private GitHub repo created
-automatically on first push).
 
 ## Usage
 
-```
-dotfiles add FILE...   Track FILE(s)
-dotfiles rm FILE...    Stop tracking FILE(s)
-dotfiles push          Commit and push tracked files (with confirmation)
-dotfiles pull          Fetch and apply remote changes (with confirmation)
-dotfiles git ...       Run any git command against the dotfiles repo
-dotfiles completions   Install zsh completions
-dotfiles help          Show usage
-```
-
-On the first command, the script asks for your dotfiles repository URL and
-initializes it. If the remote already has commits, run `pull` to fetch them.
-
-### Example
+Create an empty repository (e.g. a private one on GitHub), then:
 
 ```sh
-dotfiles add ~/.zshrc ~/.config/nvim
+dotfiles init   # give it the repository URL
+dotfiles edit   # list the paths to sync
 dotfiles push
+```
 
-# on another machine, after install:
+On another machine:
+
+```sh
+dotfiles init
 dotfiles pull
 ```
 
-## Zsh completions
+The list lives in `~/.config/dotfiles.conf`:
 
-```sh
-dotfiles completions   # writes to $ZSH_CUSTOM/completions/_dotfiles
-exec zsh
+```
+.config/dotfiles.conf
+.zshrc
+.config/niri/
+!.config/niri/noctalia.kdl
 ```
 
-Completion is aware of the bare repo: `add` completes any file (with normal
-filesystem navigation), `rm` completes only tracked files, and `git` falls
-through to git's own completion.
+One path per line, relative to `~`. Prefix with `!` to exclude. The list syncs itself, so your other machines get it too.
 
-## Tests
+## Development
 
 ```sh
-bash test.sh
+bash test.sh       # run the tests
+python3 demo.py    # replay every scenario in a sandbox
 ```
-
-The suite runs each scenario in an isolated temporary `$HOME` with a local bare
-repo standing in for the remote, so it never touches your real home.
