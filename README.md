@@ -42,7 +42,7 @@ dotfiles init
 dotfiles pull
 ```
 
-The list lives in `~/.config/dotfiles.conf`:
+The list lives in `~/.config/dotfiles.conf` (`dotfiles edit` opens it):
 
 ```
 .config/dotfiles.conf
