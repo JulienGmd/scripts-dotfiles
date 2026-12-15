@@ -110,7 +110,7 @@ cmd_push() {
 		warn "Warning: the remote has changes you haven't pulled, pushing will overwrite them."
 	fi
 	info "Changes to the remote:"
-	g diff --cached --compact-summary "$remote"
+	g --no-pager diff --cached --compact-summary "$remote"
 	if ! confirm "Push these changes?" --cached "$remote"; then
 		info "Cancelled, nothing was pushed."
 		return
@@ -140,7 +140,7 @@ cmd_pull() {
 	g read-tree FETCH_HEAD # put the remote's files in the index, to compare them with the local ones
 	if ((${#files[@]})) && ! g diff --quiet -- "${files[@]}"; then
 		info "Changes to your local files:"
-		g diff -R --compact-summary -- "${files[@]}" # -R: from local to remote
+		g --no-pager diff -R --compact-summary -- "${files[@]}" # -R: from local to remote
 		if ! confirm "Overwrite your local files with these changes?" -R --src-prefix=remote/ --dst-prefix=local/ -- "${files[@]}"; then
 			info "Cancelled, no file was changed."
 			return
