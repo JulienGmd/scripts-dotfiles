@@ -95,7 +95,7 @@ push_syncs_listed_paths_except_excluded() {
 	conf '# comment' '' .zshrc .config/app/ '!.config/app/secret'
 	init_repo
 	dot "y\n" push
-	[[ $(remote_files) == $'.config/app/a\n.config/dotfiles.conf\n.zshrc' ]]
+	[[ $(remote_files) == $'.config/app/a\n.config/dotfiles.conf\n.zshrc\nREADME.md' ]]
 }
 
 push_aborts_when_a_path_is_missing() {
@@ -115,7 +115,7 @@ push_untracks_removed_lines_and_keeps_files() {
 	dot "y\n" push
 	conf .zshrc
 	dot "y\n" push
-	[[ $(remote_files) == $'.config/dotfiles.conf\n.zshrc' ]]
+	[[ $(remote_files) == $'.config/dotfiles.conf\n.zshrc\nREADME.md' ]]
 	[[ -f .bashrc ]]
 }
 
@@ -129,7 +129,7 @@ push_retries_after_a_failure() {
 	chmod -R u+w "$REMOTE/objects"
 	[[ $out == *"failed to push"* && -z $(git --git-dir="$REMOTE" branch) ]]
 	[[ $(dot "y\n" push) == *"Pushed."* ]] # the retry pushes the same changes
-	[[ $(remote_files) == $'.config/dotfiles.conf\n.zshrc' ]]
+	[[ $(remote_files) == $'.config/dotfiles.conf\n.zshrc\nREADME.md' ]]
 }
 
 push_commits_new_modified_and_deleted_files() {
@@ -139,7 +139,7 @@ push_commits_new_modified_and_deleted_files() {
 	dot "y\n" push
 	echo 2 >.config/app/a && rm .config/app/b && touch .config/app/c
 	dot "y\n" push
-	[[ $(remote_files) == $'.config/app/a\n.config/app/c\n.config/dotfiles.conf' ]]
+	[[ $(remote_files) == $'.config/app/a\n.config/app/c\n.config/dotfiles.conf\nREADME.md' ]]
 	[[ $(git --git-dir="$REMOTE" show master:.config/app/a) == 2 ]]
 }
 
@@ -209,7 +209,7 @@ push_works_when_git_defaults_to_main() {
 	conf .zshrc
 	init_repo
 	dot "y\n" push
-	[[ $(remote_files) == $'.config/dotfiles.conf\n.zshrc' ]]
+	[[ $(remote_files) == $'.config/dotfiles.conf\n.zshrc\nREADME.md' ]]
 }
 
 pull_restores_files_on_new_machine() {
@@ -259,8 +259,29 @@ pull_keeps_files_no_longer_tracked() {
 	HOME="$first" && cd "$HOME"
 	dot "y\n" pull
 	[[ -f .bashrc ]]
-	[[ $(git --git-dir="$HOME/.local/share/dotfiles" ls-files) == $'.config/dotfiles.conf\n.zshrc' ]]
+	[[ $(git --git-dir="$HOME/.local/share/dotfiles" ls-files) == $'.config/dotfiles.conf\n.zshrc\nREADME.md' ]]
 	[[ $(dot "" push) == "Already up to date." ]] # in sync: no overwrite warning
+}
+
+push_adds_a_readme() {
+	touch .zshrc
+	conf .zshrc
+	init_repo
+	dot "y\n" push
+	[[ ! -e README.md ]]
+	git --git-dir="$REMOTE" show master:README.md | grep -q 'dotfiles pull'
+}
+
+pull_never_writes_the_readme() {
+	touch .zshrc
+	conf .zshrc
+	init_repo
+	dot "y\n" push
+	new_home
+	init_repo
+	dot "y\n" pull
+	[[ -f .zshrc && ! -e README.md ]]
+	[[ $(dot "" push) == "Already up to date." ]]
 }
 
 # ----- RUN --------------------------------------------------------------------
@@ -284,5 +305,7 @@ run pull_restores_files_on_new_machine
 run pull_cancelled_changes_nothing
 run pull_already_up_to_date_asks_nothing
 run pull_keeps_files_no_longer_tracked
+run push_adds_a_readme
+run pull_never_writes_the_readme
 
 ((FAILED == 0)) && echo "All tests passed." || { echo "$FAILED test(s) failed."; exit 1; }
