@@ -131,8 +131,11 @@ cmd_push() {
 
 # The remote's README: how to install these dotfiles
 make_readme() {
+	# The owner in git@host:owner/repo.git or https://host/owner/repo
+	local owner
+	owner="$(g remote get-url origin | sed -E 's#.*[:/]([^/]+)/[^/]+$#\1#')"
+	echo "# $owner's Dotfiles"
 	cat <<'EOF'
-# Dotfiles
 
 Synced with [dotfiles](https://github.com/JulienGmd/scripts-dotfiles), a single bash script: no symlinks, no framework.
 
