@@ -184,6 +184,23 @@ push_warns_before_overwriting_unpulled_changes() {
 	[[ $(git --git-dir="$REMOTE" show master:.zshrc) == b ]]
 }
 
+pull_warns_before_overwriting_unpushed_changes() {
+	echo a >.zshrc
+	conf .zshrc
+	init_repo
+	dot "y\n" push
+	local first="$HOME"
+	new_home
+	init_repo
+	dot "y\n" pull
+	echo b >.zshrc
+	dot "y\n" push # the other machine pushes
+	HOME="$first" && cd "$HOME"
+	[[ $(dot "n\n" pull 2>&1) != *"also changed here"* ]] # no local change: no warning
+	echo c >.zshrc
+	[[ $(dot "n\n" pull 2>&1) == *"also changed here"* && $(cat .zshrc) == c ]]
+}
+
 pull_keeps_local_changes_to_files_the_remote_did_not_change() {
 	echo a >.zshrc && echo a >.bashrc
 	conf .zshrc .bashrc
@@ -299,6 +316,7 @@ run push_names_the_commit_after_the_machine
 run push_cancelled_pushes_nothing
 run push_already_up_to_date_asks_nothing
 run push_warns_before_overwriting_unpulled_changes
+run pull_warns_before_overwriting_unpushed_changes
 run pull_keeps_local_changes_to_files_the_remote_did_not_change
 run push_works_when_git_defaults_to_main
 run pull_restores_files_on_new_machine
