@@ -19,7 +19,16 @@ GREEN="" YELLOW="" RED="" RESET=""
 info() { printf '%s\n' "$@"; }
 success() { printf "$GREEN%s$RESET\n" "$@"; }
 warn() { printf "$YELLOW%s$RESET\n" "$@" >&2; }
-die() { printf "$RED%s$RESET\n" "$@" >&2; exit 1; }
+error() { printf "$RED%s$RESET\n" "$@" >&2; }
+die() { error "$@"; exit 1; }
+
+# Run a command with its messages in red if it fails, in yellow (warnings) if it succeeds. Keeps its output and exit status.
+run() {
+	local err status=0
+	{ err="$("$@" 2>&1 >&3)" || status=$?; } 3>&1
+	[[ -z $err ]] || if ((status)); then error "$err"; else warn "$err"; fi
+	return "$status"
+}
 
 # Ask a yes/no question, yes by default. "d" runs the git diff given after the question, then asks again.
 confirm() {
@@ -45,8 +54,8 @@ need_repo() { [[ -d $REPO ]] || die "No repository set up yet: run 'dotfiles ini
 # Download the remote's files into FETCH_HEAD. Returns 1 if the remote has none yet.
 fetch() {
 	# Exit status: 2 = empty, other non-zero = unreachable (git prints why)
-	g ls-remote --exit-code origin "$BRANCH" >/dev/null || { (($? == 2)) && return 1; exit 1; }
-	g fetch -q origin "$BRANCH" || exit 1 # explicit: callers test fetch, which disables set -e
+	run g ls-remote --exit-code origin "$BRANCH" >/dev/null || { (($? == 2)) && return 1; exit 1; }
+	run g fetch -q origin "$BRANCH" || exit 1 # explicit: callers test fetch, which disables set -e
 }
 
 # ----- COMMANDS ---------------------------------------------------------------
@@ -63,7 +72,7 @@ cmd_init() {
 	[[ -n $url ]] || die "No URL given, nothing was changed."
 
 	# Exit status: 0 = has commits, 2 = empty, other = unreachable (git prints why)
-	git ls-remote --exit-code "$url" >/dev/null || (($? == 2)) || exit 1
+	run git ls-remote --exit-code "$url" >/dev/null || (($? == 2)) || exit 1
 
 	[[ -d $REPO ]] || git init -q --bare -b "$BRANCH" "$REPO"
 	g config remote.origin.url "$url"
@@ -99,7 +108,7 @@ cmd_push() {
 	# Track exactly the listed paths, so paths removed from the conf stop being tracked.
 	# A path that doesn't exist makes git add fail, so nothing is pushed.
 	g read-tree --empty
-	g add --pathspec-from-file=- <<<"$specs"
+	run g add --pathspec-from-file=- <<<"$specs"
 
 	# Commit a generated README without writing it to ~
 	local sha
@@ -121,8 +130,8 @@ cmd_push() {
 
 	# Commit on top of the remote's history, so the push never needs --force
 	local commit
-	commit="$(g commit-tree "$(g write-tree)" "${parent[@]}" -m "Update dotfiles from $HOSTNAME")"
-	g push -q origin "$commit:refs/heads/$BRANCH"
+	commit="$(run g commit-tree "$(g write-tree)" "${parent[@]}" -m "Update dotfiles from $HOSTNAME")"
+	run g push -q origin "$commit:refs/heads/$BRANCH"
 	g update-ref HEAD "$commit" # remember what was pushed
 	success "Pushed."
 }
@@ -200,5 +209,5 @@ edit) cmd_edit ;;
 push) cmd_push ;;
 pull) cmd_pull ;;
 help | -h | --help) cmd_help ;;
-*) cmd_help >&2 && exit 1 ;;
+*) error "Unknown command '$1'."; cmd_help >&2; exit 1 ;;
 esac
