@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sync dotfiles with a bare git repository whose work tree is $HOME.
-# What to sync is listed in ~/.config/dotfiles.conf (open it with: dotfiles edit).
+# What to sync and what to do at login are in ~/.config/dotfiles.conf (open it with: dotfiles edit).
 # Last write wins: push overwrites the remote, pull overwrites the local files the remote changed (both ask first).
 
 set -euo pipefail
@@ -60,7 +60,7 @@ fetch() {
 
 # ----- COMMANDS ---------------------------------------------------------------
 
-# Set up the repository, or change its URL when it's already set up
+# Set up the repository and "dotfiles auto" at login, or change the URL when already set up
 cmd_init() {
 	local url current=""
 	if [[ -d $REPO ]]; then
@@ -79,6 +79,16 @@ cmd_init() {
 	[[ -d $REPO ]] || git init -q --bare -b "$BRANCH" "$REPO"
 	g config remote.origin.url "$url"
 	success "Now syncing with $url."
+
+	# The desktop's autostart folder runs it at login, the conf's login line says what it does
+	local file="$HOME/.config/autostart/dotfiles.desktop"
+	mkdir -p "$(dirname "$file")"
+	cat >"$file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=dotfiles
+Exec=$(realpath -s "$0") auto
+EOF
 }
 
 cmd_edit() {
@@ -91,6 +101,12 @@ cmd_edit() {
 #   .config/niri/
 #   !.config/niri/noctalia.kdl
 
+# At login, when the remote has changes:
+#   notify  send a notification
+#   pull    pull them and notify, or only notify if one of them also changed here
+#   off     do nothing
+login = notify
+
 # Keep this line, or this list won't reach your other machines
 .config/dotfiles.conf
 EOF
@@ -101,9 +117,9 @@ EOF
 cmd_push() {
 	need_repo
 
-	# The conf as git pathspecs: comments and blank lines dropped, "!path" turned into the exclusion ":!path"
+	# The conf as git pathspecs: comments, blank lines and the login line dropped, "!path" turned into the exclusion ":!path"
 	local specs=""
-	[[ ! -f $CONF ]] || specs="$(sed -E '/^\s*(#|$)/d; s/^!/:!/' "$CONF")"
+	[[ ! -f $CONF ]] || specs="$(sed -E '/^\s*(#|$)/d; /^\s*login\s*=/d; s/^!/:!/' "$CONF")"
 	# Excludes alone would mean "all of ~": require at least one path
 	grep -qv -e '^:!' -e '^$' <<<"$specs" || die "No paths to sync yet: run 'dotfiles edit' to list them."
 
@@ -177,6 +193,41 @@ cmd_pull() {
 	success "Pulled."
 }
 
+# Notify of or pull the remote's changes, as the conf's login line says (off without one)
+cmd_auto() {
+	need_repo
+	local mode=""
+	[[ ! -f $CONF ]] || mode="$(sed -nE 's/^\s*login\s*=\s*(\S+)\s*$/\1/p' "$CONF")"
+	case $mode in
+	notify | pull) ;;
+	off | "") return ;;
+	*) notify "Unknown login action '$mode' in $CONF: use notify, pull or off."; return 1 ;;
+	esac
+
+	# At login the network may not be up yet: wait for the remote up to a minute
+	local i
+	for i in {1..12}; do
+		g ls-remote origin "$BRANCH" >/dev/null 2>&1 && break
+		sleep 5
+	done
+	fetch || return 0
+
+	local files=()
+	g read-tree FETCH_HEAD
+	mapfile -d '' -t files < <(remote_changes)
+	((${#files[@]})) || { g reset -q --soft FETCH_HEAD; return; }
+
+	if [[ $mode == notify ]]; then
+		notify "The remote changed ${#files[@]} file(s): run 'dotfiles pull' to review them."
+	elif has_local_changes "${files[@]}"; then
+		notify "Not pulled, some of the ${#files[@]} file(s) the remote changed also changed here: run 'dotfiles pull' to review them."
+	else
+		g checkout-index -fu -- "${files[@]}"
+		g reset -q --soft FETCH_HEAD
+		notify "Pulled ${#files[@]} file(s): ${files[*]}"
+	fi
+}
+
 # The files the remote changed since the last push or pull (all of them on a new machine) that differ locally, NUL-separated
 remote_changes() {
 	local since files=()
@@ -197,6 +248,9 @@ has_local_changes() {
 	return 1
 }
 
+# A desktop notification, or stdout without one (e.g. no graphical session)
+notify() { notify-send dotfiles "$1" 2>/dev/null || info "$1"; }
+
 cmd_help() {
 	cat <<EOF
 Sync your dotfiles with a git repository.
@@ -205,9 +259,10 @@ Usage: dotfiles COMMAND
 
 Commands:
   init   Set up the repository once per machine, or change its URL
-  edit   Edit the list of paths to sync (~/.config/dotfiles.conf)
+  edit   Edit the list of paths to sync and the login action (~/.config/dotfiles.conf)
   push   Commit and push the listed paths
   pull   Apply the remote files locally
+  auto   Run at login: notify of the remote's changes, or pull them and notify
   help   Show this help
 EOF
 }
@@ -221,6 +276,7 @@ init) cmd_init ;;
 edit) cmd_edit ;;
 push) cmd_push ;;
 pull) cmd_pull ;;
+auto) cmd_auto ;;
 help | -h | --help) cmd_help ;;
 *) error "Unknown command '$1'."; cmd_help >&2; exit 1 ;;
 esac

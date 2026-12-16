@@ -15,6 +15,7 @@ Pushed.
 
 - **One file to edit**: list the paths to sync in a plain text file.
 - **Nothing happens behind your back**: push and pull show what changes and ask first.
+- **Optional login sync**: a notification when the remote has changes, or a safe automatic pull.
 - **Safe by default**: pull never deletes a file, and only touches the files the remote changed.
 - **Just bash and git**: one file to download, nothing else to install.
 
@@ -52,6 +53,20 @@ The list lives in `~/.config/dotfiles.conf` (`dotfiles edit` opens it):
 ```
 
 One path per line, relative to `~`. Prefix with `!` to exclude. The list syncs itself, so your other machines get it too.
+
+## At login
+
+The `login` line of the list says what to do at login when the remote has changes, on every machine:
+
+```
+login = pull
+```
+
+- `notify`: a notification to run `dotfiles pull`.
+- `pull`: pulls them and sends a notification. When one of these files also changed on this machine since the last push or pull, it pulls nothing and only notifies.
+- `off`, or no `login` line: nothing.
+
+`dotfiles init` sets up `~/.config/autostart/dotfiles.desktop`, which desktops like GNOME, KDE and niri start at login. It runs `dotfiles auto`.
 
 ## Development
 

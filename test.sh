@@ -12,6 +12,12 @@ FAILED=0
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_NOSYSTEM=1 GIT_PAGER=cat
 
+# notify-send prints instead of showing real notifications
+mkdir "$ROOT/bin"
+printf '#!/bin/sh\necho "notify: $2"\n' >"$ROOT/bin/notify-send"
+chmod +x "$ROOT/bin/notify-send"
+export PATH="$ROOT/bin:$PATH"
+
 # ----- HELPERS ----------------------------------------------------------------
 
 # New machine: fresh $HOME, same remote
@@ -72,9 +78,14 @@ init_needs_a_url_on_a_new_machine() {
 	[[ $out == *"No URL given, nothing was changed."* && ! -d .local/share/dotfiles ]]
 }
 
+init_runs_auto_at_login() {
+	init_repo
+	grep -qx "Exec=$SCRIPT auto" .config/autostart/dotfiles.desktop
+}
+
 push_and_pull_need_init_first() {
 	local cmd
-	for cmd in push pull; do
+	for cmd in push pull auto; do
 		[[ $(dot "" $cmd 2>&1) == *"run 'dotfiles init' first"* ]] || return 1
 	done
 }
@@ -83,6 +94,7 @@ edit_creates_a_commented_conf() {
 	EDITOR=true dot "" edit # no URL asked: edit doesn't need the repository
 	grep -q '^# Paths to sync' .config/dotfiles.conf
 	grep -qx '.config/dotfiles.conf' .config/dotfiles.conf
+	grep -qx 'login = notify' .config/dotfiles.conf
 }
 
 push_never_sends_all_of_home() {
@@ -284,6 +296,65 @@ pull_keeps_files_no_longer_tracked() {
 	[[ $(dot "" push) == "Already up to date." ]] # in sync: no overwrite warning
 }
 
+# This machine syncs .zshrc and .bashrc with the login action given, then another machine changes .zshrc
+other_machine_changes_zshrc() {
+	echo a >.zshrc && echo a >.bashrc
+	conf .zshrc .bashrc "login = $1"
+	init_repo
+	dot "y\n" push
+	local first="$HOME"
+	new_home
+	init_repo
+	dot "y\n" pull
+	echo b >.zshrc
+	dot "y\n" push
+	HOME="$first" && cd "$HOME"
+}
+
+auto_pulls_and_notifies_when_nothing_overlaps() {
+	other_machine_changes_zshrc pull
+	echo c >.bashrc # a local change to another file
+	[[ $(dot "" auto) == "notify: Pulled 1 file(s): .zshrc" ]]
+	[[ $(cat .zshrc) == b && $(cat .bashrc) == c ]]
+	[[ $(dot "" pull) == "Already up to date." && -z $(dot "" auto) ]]
+}
+
+auto_only_notifies_when_a_change_overlaps() {
+	other_machine_changes_zshrc pull
+	echo c >.zshrc
+	[[ $(dot "" auto) == "notify: Not pulled, some of the 1 file(s) the remote changed"* && $(cat .zshrc) == c ]]
+	[[ $(dot "n\n" pull) == *"Changes to your local files"* ]] # still to review
+}
+
+auto_only_notifies_in_notify_mode() {
+	other_machine_changes_zshrc notify
+	[[ $(dot "" auto) == "notify: The remote changed 1 file(s)"* && $(cat .zshrc) == a ]]
+}
+
+auto_does_nothing_when_off() {
+	other_machine_changes_zshrc off
+	[[ -z $(dot "" auto) && $(cat .zshrc) == a ]]
+	conf .zshrc .bashrc # no login line: off too
+	[[ -z $(dot "" auto) && $(cat .zshrc) == a ]]
+}
+
+auto_notifies_an_unknown_login_action() {
+	other_machine_changes_zshrc typo
+	[[ $(dot "" auto) == "notify: Unknown login action 'typo'"* && $(cat .zshrc) == a ]]
+}
+
+auto_never_overwrites_files_on_a_new_machine() {
+	echo mine >.zshrc
+	conf .zshrc
+	init_repo
+	dot "y\n" push
+	new_home
+	echo preset >.zshrc
+	conf .zshrc "login = pull"
+	init_repo
+	[[ $(dot "" auto) == "notify: Not pulled"* && $(cat .zshrc) == preset ]]
+}
+
 push_adds_a_readme() {
 	touch .zshrc
 	conf .zshrc
@@ -309,6 +380,7 @@ pull_never_writes_the_readme() {
 
 run init_sets_up_then_changes_the_url
 run init_needs_a_url_on_a_new_machine
+run init_runs_auto_at_login
 run push_and_pull_need_init_first
 run edit_creates_a_commented_conf
 run push_syncs_listed_paths_except_excluded
@@ -328,6 +400,12 @@ run pull_restores_files_on_new_machine
 run pull_cancelled_changes_nothing
 run pull_already_up_to_date_asks_nothing
 run pull_keeps_files_no_longer_tracked
+run auto_pulls_and_notifies_when_nothing_overlaps
+run auto_only_notifies_when_a_change_overlaps
+run auto_only_notifies_in_notify_mode
+run auto_does_nothing_when_off
+run auto_notifies_an_unknown_login_action
+run auto_never_overwrites_files_on_a_new_machine
 run push_adds_a_readme
 run pull_never_writes_the_readme
 

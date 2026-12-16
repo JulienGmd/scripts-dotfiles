@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Replays dotfiles.sh scenarios in a throwaway sandbox (temp HOMEs and a local remote).
 # Answers are typed automatically. Press Enter between scenarios.
-# Run: python3 demo.py [init|edit|push|pull|other|all]   (no argument: pick from a menu)
+# Run: python3 demo.py [init|edit|push|pull|auto|other|all]   (no argument: pick from a menu)
 import os, pty, shutil, subprocess, sys, tempfile, time
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dotfiles.sh")
@@ -119,8 +119,8 @@ def init():
     scenario("Set up")
     dot("A", ["init"], [REMOTE])
 
-    scenario("Check the URL, keep it with Ctrl+C")
-    dot("A", ["init"], ["^C"])
+    scenario("Keep the URL with Enter")
+    dot("A", ["init"], [""])
 
     scenario("Change the URL")
     subprocess.run(["git", "init", "-q", "--bare", f"{ROOT}/new.git"], check=True)
@@ -210,6 +210,32 @@ def pull():
     dot("A", ["pull"], ["y"])
 
 
+def auto():
+    """At login: pull and notify, or only notify when a change overlaps."""
+    quiet("A", ["init"], [REMOTE])
+    synced()
+    write("A", ".config/dotfiles.conf", ".config/dotfiles.conf\n.zshrc\n.config/ghostty/\nlogin = pull\n")
+    quiet("A", ["push"], ["y"])
+    quiet("B", ["init"], [REMOTE])
+    quiet("B", ["pull"], ["y"])
+
+    scenario("The remote changed a file B didn't touch: pulled, with a notification")
+    shell("A", "echo 'theme = light' > .config/ghostty/config")
+    quiet("A", ["push"], ["y"])
+    dot("B", ["auto"])
+    shell("B", "cat .config/ghostty/config")
+
+    scenario("Nothing new: nothing happens")
+    dot("B", ["auto"])
+
+    scenario("The remote changed a file B changed too: only a notification")
+    shell("A", "echo '# from A' >> .zshrc")
+    quiet("A", ["push"], ["y"])
+    shell("B", "echo '# from B' >> .zshrc")
+    dot("B", ["auto"])
+    dot("B", ["pull"], ["n"])
+
+
 def other():
     """Help, unknown command, git missing."""
     scenario("Help")
@@ -224,7 +250,7 @@ def other():
 
 # ----- MAIN -------------------------------------------------------------------
 
-DEMOS = {f.__name__: f for f in (init, edit, push, pull, other)}
+DEMOS = {f.__name__: f for f in (init, edit, push, pull, auto, other)}
 
 
 def main():
@@ -232,7 +258,7 @@ def main():
     if choice is None:
         for i, (name, f) in enumerate(DEMOS.items(), 1):
             print(f"  {i}. {name:6} {DIM}{f.__doc__}{RESET}")
-        answer = input("Demo [1-5, Enter = all]: ").strip()
+        answer = input(f"Demo [1-{len(DEMOS)}, Enter = all]: ").strip()
         choice = list(DEMOS)[int(answer) - 1] if answer else "all"
     if choice != "all" and choice not in DEMOS:
         sys.exit(f"Unknown demo: {choice}. Choose from: {', '.join(DEMOS)}, all")
