@@ -11,19 +11,22 @@ BRANCH="master"
 
 # ----- HELPERS ----------------------------------------------------------------
 
+# Colored warnings and errors when stderr is a terminal, unless NO_COLOR is set (https://no-color.org)
+YELLOW="" RED="" RESET=""
+[[ ! -t 2 || -n ${NO_COLOR:-} ]] || YELLOW=$'\e[33m' RED=$'\e[31m' RESET=$'\e[0m'
+
 # Print each argument on its own line
 info() { printf '%s\n' "$@"; }
-warn() { printf '%s\n' "$@" >&2; }
-die() { printf '%s\n' "$@" >&2; exit 1; }
+warn() { printf "$YELLOW%s$RESET\n" "$@" >&2; }
+die() { printf "$RED%s$RESET\n" "$@" >&2; exit 1; }
 
 # Ask a yes/no question, yes by default. "d" runs the git diff given after the question, then asks again.
 confirm() {
-	local question="$1" answer
-	shift
-	while read -rp "$question [Y/n/d=diff] " answer; do
+	local answer
+	while read -rp "$1 [Y/n/d=diff] " answer; do
 		case $answer in
 		"" | y | Y) return 0 ;;
-		d | D) g diff "$@" ;;
+		d | D) g diff "${@:2}" ;;
 		*) return 1 ;;
 		esac
 	done
@@ -42,7 +45,7 @@ need_repo() { [[ -d $REPO ]] || die "No repository set up yet: run 'dotfiles ini
 fetch() {
 	# Exit status: 2 = empty, other non-zero = unreachable (git prints why)
 	g ls-remote --exit-code origin "$BRANCH" >/dev/null || { (($? == 2)) && return 1; exit 1; }
-	g fetch -q origin "$BRANCH" || exit 1 # explicit: callers use "if fetch", which disables set -e
+	g fetch -q origin "$BRANCH" || exit 1 # explicit: callers test fetch, which disables set -e
 }
 
 # ----- COMMANDS ---------------------------------------------------------------
@@ -105,10 +108,7 @@ cmd_push() {
 	# Compare with the remote's files (none if it's empty)
 	local remote parent=()
 	if fetch; then remote=FETCH_HEAD parent=(-p FETCH_HEAD); else remote="$(empty_tree)"; fi
-	if g diff --cached --quiet "$remote"; then
-		info "Already up to date."
-		return
-	fi
+	g diff --cached --quiet "$remote" && { info "Already up to date."; return; }
 
 	# The remote has commits we don't have: another machine pushed and we didn't pull
 	if [[ $remote == FETCH_HEAD ]] && ! g merge-base --is-ancestor FETCH_HEAD HEAD 2>/dev/null; then
@@ -116,10 +116,7 @@ cmd_push() {
 	fi
 	info "Changes to the remote:"
 	g --no-pager diff --cached --compact-summary "$remote"
-	if ! confirm "Push these changes?" --cached "$remote"; then
-		info "Cancelled, nothing was pushed."
-		return
-	fi
+	confirm "Push these changes?" --cached "$remote" || { info "Cancelled, nothing was pushed."; return; }
 
 	# Commit on top of the remote's history, so the push never needs --force
 	local commit
@@ -152,10 +149,7 @@ EOF
 
 cmd_pull() {
 	need_repo
-	if ! fetch; then
-		info "The remote has no dotfiles yet, nothing to pull."
-		return
-	fi
+	fetch || { info "The remote has no dotfiles yet, nothing to pull."; return; }
 
 	# Only the files the remote changed since this machine's last push or pull (all of them
 	# on a new machine): local changes to other files are left alone for the next push
