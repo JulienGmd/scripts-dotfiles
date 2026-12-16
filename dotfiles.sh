@@ -11,12 +11,13 @@ BRANCH="master"
 
 # ----- HELPERS ----------------------------------------------------------------
 
-# Colored warnings and errors when stderr is a terminal, unless NO_COLOR is set (https://no-color.org)
-YELLOW="" RED="" RESET=""
-[[ ! -t 2 || -n ${NO_COLOR:-} ]] || YELLOW=$'\e[33m' RED=$'\e[31m' RESET=$'\e[0m'
+# Colored output when stdout and stderr are terminals, unless NO_COLOR is set (https://no-color.org)
+GREEN="" YELLOW="" RED="" RESET=""
+[[ ! -t 1 || ! -t 2 || -n ${NO_COLOR:-} ]] || GREEN=$'\e[32m' YELLOW=$'\e[33m' RED=$'\e[31m' RESET=$'\e[0m'
 
 # Print each argument on its own line
 info() { printf '%s\n' "$@"; }
+success() { printf "$GREEN%s$RESET\n" "$@"; }
 warn() { printf "$YELLOW%s$RESET\n" "$@" >&2; }
 die() { printf "$RED%s$RESET\n" "$@" >&2; exit 1; }
 
@@ -66,7 +67,7 @@ cmd_init() {
 
 	[[ -d $REPO ]] || git init -q --bare -b "$BRANCH" "$REPO"
 	g config remote.origin.url "$url"
-	info "Now syncing with $url."
+	success "Now syncing with $url."
 }
 
 cmd_edit() {
@@ -123,7 +124,7 @@ cmd_push() {
 	commit="$(g commit-tree "$(g write-tree)" "${parent[@]}" -m "Update dotfiles from $HOSTNAME")"
 	g push -q origin "$commit:refs/heads/$BRANCH"
 	g update-ref HEAD "$commit" # remember what was pushed
-	info "Pushed."
+	success "Pushed."
 }
 
 # The remote's README: how to install these dotfiles
@@ -167,7 +168,7 @@ cmd_pull() {
 			return
 		fi
 		g checkout-index -fu -- "${files[@]}" # write the remote's files: never deletes any
-		info "Pulled."
+		success "Pulled."
 	else
 		info "Already up to date."
 	fi
