@@ -62,13 +62,15 @@ fetch() {
 
 # Set up the repository, or change its URL when it's already set up
 cmd_init() {
-	local url
+	local url current=""
 	if [[ -d $REPO ]]; then
-		info "Syncing with $(g remote get-url origin)."
+		current="$(g remote get-url origin)"
+		info "Syncing with $current, Enter keeps it."
 	else
 		info "Create an empty repository first if you don't have one."
 	fi
 	read -rp "Repository URL (e.g. git@github.com:you/dotfiles.git): " url || true
+	url="${url:-$current}"
 	[[ -n $url ]] || die "No URL given, nothing was changed."
 
 	# Exit status: 0 = has commits, 2 = empty, other = unreachable (git prints why)

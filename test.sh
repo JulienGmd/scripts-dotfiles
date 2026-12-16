@@ -56,9 +56,7 @@ run() {
 
 init_sets_up_then_changes_the_url() {
 	[[ $(dot "$REMOTE\n" init) == *"Now syncing with $REMOTE."* ]]
-	local out
-	out="$(dot "\n" init 2>&1)" && return 1 # no URL: fails, changes nothing
-	[[ $out == "Syncing with $REMOTE."*"nothing was changed."* ]]
+	[[ $(dot "\n" init) == "Syncing with $REMOTE, Enter keeps it."*"Now syncing with $REMOTE."* ]] # Enter keeps the URL
 	local other="$ROOT/other.git"
 	git init -q --bare "$other"
 	dot "$other\n" init >/dev/null
@@ -66,6 +64,12 @@ init_sets_up_then_changes_the_url() {
 	conf .zshrc
 	dot "y\n" push
 	[[ $(git --git-dir="$other" ls-tree -r --name-only master) == *.zshrc* && -z $(remote_files 2>/dev/null) ]]
+}
+
+init_needs_a_url_on_a_new_machine() {
+	local out
+	out="$(dot "\n" init 2>&1)" && return 1 # must fail
+	[[ $out == *"No URL given, nothing was changed."* && ! -d .local/share/dotfiles ]]
 }
 
 push_and_pull_need_init_first() {
@@ -304,6 +308,7 @@ pull_never_writes_the_readme() {
 # ----- RUN --------------------------------------------------------------------
 
 run init_sets_up_then_changes_the_url
+run init_needs_a_url_on_a_new_machine
 run push_and_pull_need_init_first
 run edit_creates_a_commented_conf
 run push_syncs_listed_paths_except_excluded
